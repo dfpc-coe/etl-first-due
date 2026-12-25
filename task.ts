@@ -1,27 +1,24 @@
 import type { Static, TSchema } from '@sinclair/typebox';
 import { Type } from '@sinclair/typebox';
-import type { Event, NamedSchema } from '@tak-ps/etl';
+import type { Coordinate, Event, EventCache, NamedSchema } from '@tak-ps/etl';
 import type { Feature } from '@tak-ps/node-cot';
-import ETL, { SchemaType, handler as internal, local, DataFlowType, InvocationType } from '@tak-ps/etl';
-import FirstDue, { Dispatch, DEFAULT_BASE_URL } from './lib/firstdue.js';
-import { EventCacheSchema, EventSync } from './lib/events.js';
-import type { EventCache } from './lib/events.js';
-import Geocoder from './lib/geocode.js';
-import {
-    DispatchSchema,
-    DeviceSchema,
-    addressLine,
-    callOf,
-    coordinates,
-    deviceFeature,
-    dispatchId,
-    isOpen,
-    isRecent,
-    parseBBox,
-    parseFallback,
-    parseTimestamp
-} from './lib/cad.js';
-import type { Coordinate, LocationSource } from './lib/cad.js';
+import ETL, {
+    SchemaType,
+    handler as internal,
+    local,
+    DataFlowType,
+    InvocationType,
+    EventCacheSchema,
+    EventSync,
+    Geocoder
+} from '@tak-ps/etl';
+import FirstDue, { DEFAULT_BASE_URL } from './lib/firstdue.js';
+import type { DispatchRecord } from './lib/firstdue.js';
+import { DeviceSchema, deviceFeature } from './lib/avl.js';
+import { DispatchSchema, addressLine, callOf, dispatchId, isOpen, isRecent } from './lib/cad.js';
+import type { LocationSource } from './lib/cad.js';
+import { coordinates, parseBBox, parseFallback } from './lib/geo.js';
+import { parseTimestamp } from './lib/values.js';
 
 const DATA_TYPE_CAD = 'CAD';
 const DATA_TYPE_AVL = 'AVL';
@@ -86,17 +83,32 @@ const InputSchema = Type.Object({
     })
 });
 
+type Env = Static<typeof InputSchema>;
+
 /** The cached First Due token and the Event cache share the ephemeral store */
-const Ephemeral = Type.Object({
+const EphemeralSchema = Type.Object({
     access_token: Type.Optional(Type.String()),
     access_token_expires: Type.Optional(Type.String()),
     events: Type.Optional(Type.Unknown())
 });
 
+type Located = {
+    geometry: Coordinate;
+    source: LocationSource;
+};
+
+type Locators = {
+    geocoder: Geocoder | null;
+    fallback: Coordinate | null;
+    debug: boolean;
+};
+
 export default class Task extends ETL {
     static name = 'etl-first-due'
     static flow = [ DataFlowType.Incoming ];
     static invocation = [ InvocationType.Schedule ];
+
+    safeUrlAllow: string[] = [];
 
     async schema(
         type: SchemaType = SchemaType.Input,
@@ -116,10 +128,11 @@ export default class Task extends ETL {
 
     async control(): Promise<void> {
         const env = await this.env(InputSchema);
-        const ephemeral = await this.ephemeral(Ephemeral);
+        const ephemeral = await this.ephemeral(EphemeralSchema);
 
         const api = new FirstDue({
             url: env.BaseURL,
+            allow: this.safeUrlAllow,
             email: env.Email,
             password: env.Password,
             debug: env.DEBUG,
@@ -145,7 +158,7 @@ export default class Task extends ETL {
     /**
      * AVL device locations are posted to the map as CoT
      */
-    async controlDevices(api: FirstDue, env: Static<typeof InputSchema>): Promise<void> {
+    async controlDevices(api: FirstDue, env: Env): Promise<void> {
         const features = new Map<string, Static<typeof Feature.InputFeature>>();
 
         const devices = await api.devices();
@@ -168,19 +181,20 @@ export default class Task extends ETL {
      * dispatch ID - with the units dispatched to each call as Assignments.
      * Calls that are no longer active are ended
      */
-    async controlCalls(api: FirstDue, env: Static<typeof InputSchema>, cache: EventCache): Promise<void> {
+    async controlCalls(api: FirstDue, env: Env, cache: EventCache): Promise<void> {
         // Calls can shift between pages while paginating - keep the first copy
-        const dispatches = new Map<string, Static<typeof Dispatch>>();
+        const dispatches = new Map<string, DispatchRecord>();
 
-        const since = env.MaxAgeHours > 0 ? new Date(Date.now() - env.MaxAgeHours * 60 * 60 * 1000) : undefined;
+        const cutoff = env.MaxAgeHours > 0 ? new Date(Date.now() - env.MaxAgeHours * 60 * 60 * 1000) : undefined;
 
         let aged = 0;
 
-        for (const dispatch of await api.active(since)) {
+        for (const dispatch of await api.active(cutoff)) {
             const id = dispatchId(dispatch);
             if (!id || !isOpen(dispatch) || dispatches.has(id)) continue;
 
-            if (!isRecent(dispatch, since)) {
+            // The cutoff sent to First Due only trims the response - it is enforced here
+            if (!isRecent(dispatch, cutoff)) {
                 aged++;
                 continue;
             }
@@ -209,24 +223,24 @@ export default class Task extends ETL {
             })
             : null;
 
-        const fallback = parseFallback(env.FallbackCoordinates);
+        const locators: Locators = {
+            geocoder,
+            fallback: parseFallback(env.FallbackCoordinates),
+            debug: env.DEBUG
+        };
 
         for (const [id, dispatch] of dispatches) {
-            const located = await this.locate(env, geocoder, id, dispatch, fallback);
+            const located = await this.position(id, dispatch, locators);
 
             if (!located) {
                 console.log(`ok - skipping unlocated dispatch ${id}`);
                 continue;
             }
 
-            try {
-                await sync.sync(callOf(id, dispatch, located.geometry, {
-                    includeNotes: env.IncludeNotes,
-                    source: located.source
-                }));
-            } catch (err) {
-                console.error(`not ok - skipping dispatch ${id}: ${err instanceof Error ? err.message : String(err)}`);
-            }
+            await sync.sync(callOf(id, dispatch, located.geometry, {
+                includeNotes: env.IncludeNotes,
+                source: located.source
+            }));
         }
 
         await sync.end();
@@ -240,22 +254,17 @@ export default class Task extends ETL {
      * GET /dispatches only filters on creation time so the oldest active call
      * bounds the query
      */
-    async controlEnrich(
-        api: FirstDue,
-        dispatches: Map<string, Static<typeof Dispatch>>
-    ): Promise<void> {
-        let since: Date | null = null;
+    async controlEnrich(api: FirstDue, dispatches: Map<string, DispatchRecord>): Promise<void> {
+        let oldest = new Date();
 
         for (const dispatch of dispatches.values()) {
-            const created = parseTimestamp(dispatch.created_at) ?? new Date();
-            if (!since || created < since) since = created;
+            const created = parseTimestamp(dispatch.created_at);
+            if (created && created < oldest) oldest = created;
         }
-
-        if (!since) return;
 
         let matched = 0;
 
-        for (const detail of await api.dispatches(since)) {
+        for (const detail of await api.dispatches(oldest)) {
             const id = dispatchId(detail);
             const dispatch = id ? dispatches.get(id) : undefined;
             if (!dispatch) continue;
@@ -276,25 +285,22 @@ export default class Task extends ETL {
      * Coordinates on the dispatch, then a geocode of its address, then the
      * configured fallback
      */
-    async locate(
-        env: Static<typeof InputSchema>,
-        geocoder: Geocoder | null,
-        id: string,
-        dispatch: Static<typeof Dispatch>,
-        fallback: Coordinate | null
-    ): Promise<{ geometry: Coordinate; source: LocationSource } | null> {
-        let geometry = coordinates(dispatch);
-        if (geometry) return { geometry, source: 'cad' };
+    async position(id: string, dispatch: DispatchRecord, locators: Locators): Promise<Located | null> {
+        const { geocoder, fallback, debug } = locators;
+
+        const reported = coordinates(dispatch);
+        if (reported) return { geometry: reported, source: 'cad' };
 
         const address = addressLine(dispatch);
 
         if (address && geocoder) {
-            if (env.DEBUG) console.error(`DEBUG - dispatch ${id} has no coordinates - geocoding "${address}"`);
-            geometry = await geocoder.locate(address);
-            if (geometry) return { geometry, source: 'geocoded' };
+            if (debug) console.error(`DEBUG - dispatch ${id} has no coordinates - geocoding "${address}"`);
+
+            const geocoded = await geocoder.locate(address);
+            if (geocoded) return { geometry: geocoded, source: 'geocoded' };
         }
 
-        if (env.DEBUG) console.error(`DEBUG - dispatch ${id} has no coordinates${fallback ? ' - using fallback' : ''}`);
+        if (debug) console.error(`DEBUG - dispatch ${id} has no coordinates${fallback ? ' - using fallback' : ''}`);
 
         return fallback ? { geometry: fallback, source: 'fallback' } : null;
     }

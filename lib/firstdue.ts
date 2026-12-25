@@ -74,6 +74,10 @@ export const DeviceLocation = Type.Object({
     fire_station_name_or_number: Type.Optional(Nullable(Type.String()))
 });
 
+export type DispatchRecord = Static<typeof Dispatch>;
+export type DispatchDetailRecord = Static<typeof DispatchDetail>;
+export type DeviceRecord = Static<typeof DeviceLocation>;
+
 const TokenResponse = Type.Object({
     access_token: Type.String(),
     token_type: Type.Optional(Type.String()),
@@ -87,13 +91,15 @@ export type Token = {
 };
 
 export type FirstDueOptions = {
+    /** Origins exempt from the SSRF checks - never taken from Layer config */
+    allow?: string[];
     url?: string;
     email: string;
     password: string;
     debug?: boolean;
-    // Previously issued token - ignored once expired
+    /** Previously issued token - ignored once expired */
     token?: Partial<Token>;
-    // Called with every newly issued token so that it can be cached
+    /** Called with every newly issued token so that it can be cached */
     onToken?: (token: Token) => Promise<void>;
 };
 
@@ -134,6 +140,7 @@ export function nextLink(header: string | null | undefined, current: URL, params
  */
 export default class FirstDue {
     base: URL;
+    allow: string[];
     email: string;
     password: string;
     debug: boolean;
@@ -143,6 +150,7 @@ export default class FirstDue {
 
     constructor(opts: FirstDueOptions) {
         this.base = new URL(opts.url || DEFAULT_BASE_URL);
+        this.allow = opts.allow ?? [];
         if (!this.base.pathname.endsWith('/')) this.base.pathname = `${this.base.pathname}/`;
 
         this.email = opts.email;
@@ -156,7 +164,7 @@ export default class FirstDue {
     }
 
     /** Active calls - GET /get-units-by-dispatches?active_only=true - optionally created on or after `since` */
-    async active(since?: Date): Promise<Array<Static<typeof Dispatch>>> {
+    async active(since?: Date): Promise<Array<DispatchRecord>> {
         const params: Record<string, string> = { active_only: 'true' };
         if (since) params.since = timestamp(since);
         return this.list(ACTIVE_PATH, Dispatch, params);
@@ -166,14 +174,14 @@ export default class FirstDue {
      * GET /dispatches carries cross streets, radio channel & alarm level which
      * the active call endpoint omits. It only filters on creation time
      */
-    async dispatches(since: Date): Promise<Array<Static<typeof DispatchDetail>>> {
+    async dispatches(since: Date): Promise<Array<DispatchDetailRecord>> {
         return this.list(DISPATCHES_PATH, DispatchDetail, {
             since: timestamp(since)
         });
     }
 
     /** AVL device locations - GET /device-locations */
-    async devices(): Promise<Array<Static<typeof DeviceLocation>>> {
+    async devices(): Promise<Array<DeviceRecord>> {
         return this.list(DEVICES_PATH, DeviceLocation, {});
     }
 
@@ -192,7 +200,7 @@ export default class FirstDue {
                 email: this.email,
                 password: this.password
             }),
-            safeUrlAllow: [this.base.origin]
+            safeUrlAllow: this.allow
         });
 
         if (!res.ok) {
@@ -279,7 +287,7 @@ export default class FirstDue {
             url = nextLink(res.headers.get('link'), url, params);
 
             if (url && page === MAX_PAGES - 1) {
-                console.log(`ok - MAX_PAGES (${MAX_PAGES}) reached, ${path} results were truncated`);
+                console.error(`not ok - MAX_PAGES (${MAX_PAGES}) reached, ${path} results were truncated`);
             }
         }
 
@@ -293,7 +301,7 @@ export default class FirstDue {
                 Accept: 'application/json',
                 Authorization: `Bearer ${token}`
             },
-            safeUrlAllow: [this.base.origin]
+            safeUrlAllow: this.allow
         });
     }
 }

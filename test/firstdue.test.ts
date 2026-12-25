@@ -61,6 +61,7 @@ test('FirstDue - caches issued tokens & skips malformed records', async () => {
         const api = new FirstDue({
             // No trailing slash & an expired token
             url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/fd-api/v1`,
+            allow: [`http://127.0.0.1:${(server.address() as AddressInfo).port}`],
             email: 'api@example.com',
             password: 'secret',
             token: { access_token: 'expired', expires: Date.now() - 1000 },

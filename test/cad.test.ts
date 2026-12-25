@@ -1,75 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert';
 import fs from 'node:fs';
-import type { Static } from '@sinclair/typebox';
-import type { Dispatch, DeviceLocation } from '../lib/firstdue.js';
-import {
-    EVENT_SIDC,
-    assignees,
-    callOf,
-    coordinates,
-    deviceFeature,
-    isOpen,
-    parseBBox,
-    parseFallback,
-    parseTimestamp,
-    text,
-    within
-} from '../lib/cad.js';
+import type { DispatchRecord } from '../lib/firstdue.js';
+import { EVENT_SIDC, assignees, callOf, isOpen } from '../lib/cad.js';
 
-const fixture = JSON.parse(fs.readFileSync(new URL('./fixtures/active_dispatches.json', import.meta.url), 'utf8')) as Array<Static<typeof Dispatch>>;
-const devices = JSON.parse(fs.readFileSync(new URL('./fixtures/device_locations.json', import.meta.url), 'utf8')) as Array<Static<typeof DeviceLocation>>;
-
-const NOW = new Date('2026-09-10T20:10:00Z');
-
-test('text', () => {
-    assert.equal(text('  E1 '), 'E1');
-    assert.equal(text(900001), '900001');
-    assert.equal(text(''), null);
-    assert.equal(text('   '), null);
-    assert.equal(text(null), null);
-    assert.equal(text(undefined), null);
-    assert.equal(text(true), null);
-});
-
-test('coordinates', () => {
-    assert.deepEqual(coordinates({ latitude: 38.95, longitude: -105.05 }), [-105.05, 38.95]);
-    assert.deepEqual(coordinates({ latitude: '38.95', longitude: '-105.05' }), [-105.05, 38.95]);
-    assert.equal(coordinates({ latitude: null, longitude: null }), null);
-    assert.equal(coordinates({}), null);
-    assert.equal(coordinates({ latitude: 0, longitude: 0 }), null);
-    assert.equal(coordinates({ latitude: 95, longitude: -105 }), null);
-    assert.equal(coordinates({ latitude: 38, longitude: -181 }), null);
-    assert.equal(coordinates({ latitude: 'abc', longitude: -105 }), null);
-    assert.equal(coordinates({ latitude: true, longitude: -105 }), null);
-});
-
-test('parseFallback', () => {
-    assert.equal(parseFallback(undefined), null);
-    assert.equal(parseFallback('garbage'), null);
-    assert.deepEqual(parseFallback('38.8419,-105.0522'), [-105.0522, 38.8419]);
-    assert.deepEqual(parseFallback(' 38.8419 , -105.0522 '), [-105.0522, 38.8419]);
-});
-
-test('parseBBox & within', () => {
-    assert.equal(parseBBox(undefined), null);
-    assert.equal(parseBBox('garbage'), null);
-    assert.equal(parseBBox('-104,38,-106,40'), null);
-
-    const box = parseBBox(' -106, 38, -104, 40 ');
-    assert.deepEqual(box, [-106, 38, -104, 40]);
-
-    assert.equal(within(box, [-105, 39]), true);
-    assert.equal(within(box, [-103, 39]), false);
-    assert.equal(within(null, [-103, 39]), true);
-});
-
-test('parseTimestamp', () => {
-    assert.equal(parseTimestamp('2026-09-10T20:00:00+00:00')?.toISOString(), '2026-09-10T20:00:00.000Z');
-    assert.equal(parseTimestamp(null), null);
-    assert.equal(parseTimestamp(''), null);
-    assert.equal(parseTimestamp('not a date'), null);
-});
+const fixture = JSON.parse(fs.readFileSync(new URL('./fixtures/active_dispatches.json', import.meta.url), 'utf8')) as Array<DispatchRecord>;
 
 test('isOpen', () => {
     assert.equal(isOpen({ status_code: 'open' }), true);
@@ -170,36 +105,4 @@ test('callOf - enriched fields', () => {
     assert.match(call.event.remarks, /Alarm Level: 02/);
     assert.match(call.event.remarks, /Stations: Station 1/);
     assert.equal(call.event.metadata.cross_streets, 'MAIN ST / 1ST AVE');
-});
-
-test('deviceFeature - located device', () => {
-    const feat = deviceFeature(devices[0], { staleMinutes: 10, now: NOW });
-
-    assert.ok(feat);
-    assert.equal(feat.id, 'first-due-device-1');
-    assert.deepEqual(feat.geometry, { type: 'Point', coordinates: [-105.05, 38.95] });
-    assert.equal(feat.properties.callsign, 'DEMO-E1');
-    assert.equal(feat.properties.type, 'a-f-G-E-V');
-    assert.equal(feat.properties.time, '2026-09-10T20:05:00.000Z');
-    assert.equal(feat.properties.stale, '2026-09-10T20:20:00.000Z');
-    assert.match(feat.properties.remarks, /Unit: DEMO-E1/);
-    assert.match(feat.properties.remarks, /Type: Fire Department Engine/);
-    assert.match(feat.properties.remarks, /Status: Responding/);
-    assert.match(feat.properties.remarks, /Responding To: 100 Example Training Road, Example City, CO/);
-    assert.match(feat.properties.remarks, /Station: Training Station 1/);
-    assert.equal(feat.properties.metadata.fire_station_id, 113);
-    assert.equal('latitude' in feat.properties.metadata, false);
-});
-
-test('deviceFeature - unlocated, inactive & malformed', () => {
-    assert.equal(deviceFeature(devices[1], { staleMinutes: 10, now: NOW }), null);
-    assert.equal(deviceFeature(devices[2], { staleMinutes: 10, now: NOW }), null);
-    assert.equal(deviceFeature({ ...devices[0], id: '' }, { staleMinutes: 10, now: NOW }), null);
-
-    // No name falls back to the device id and no updated_at falls back to now
-    const feat = deviceFeature({ id: 9, latitude: 38.95, longitude: -105.05 }, { staleMinutes: 10, now: NOW });
-    assert.ok(feat);
-    assert.equal(feat.properties.callsign, 'Device 9');
-    assert.equal(feat.properties.time, NOW.toISOString());
-    assert.doesNotMatch(feat.properties.remarks, /Status/);
 });

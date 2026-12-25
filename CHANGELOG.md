@@ -10,17 +10,23 @@
 
 ## Version History
 
-### v1.6.0 - 2026-11-22
-
-- :bug: Fix `MaxAgeHours` input - dispatches left open in CAD long after they were created are no longer written as Events
-
-### v1.5.0
-
-- :arrow_up: Update Core Dependencies
-
 ### Pending Release
 
-- :bug: Add `MaxAgeHours` input (default `24`) - dispatches left open in CAD long after they were created are no longer written as Events
+### v1.7.0 - 2026-12-25
+
+- :bug: The host of `BaseURL` was exempted from the SSRF checks, so a Layer could be pointed at an internal address - the exemption is removed
+- :rocket: Pass the tag name to the release workflow through the environment & add a `.dockerignore`
+- :rocket: Use `EventSync` & `Geocoder` from `@tak-ps/etl` in place of the copies kept in `lib/events.ts` & `lib/geocode.ts`
+- :rocket: Split `lib/cad.ts` - AVL device mapping moves to `lib/avl.ts`, coordinate & input parsing to `lib/geo.ts` and value coercion to `lib/values.ts`
+- :rocket: Truncated pagination is logged as `not ok`
+
+### v1.6.0 - 2026-11-22
+
+- :tada: Add `MaxAgeHours` input (default `24`) - dispatches left open in CAD long after they were created are no longer written as Events
+
+### v1.5.0 - 2026-11-17
+
+- :arrow_up: Update Core Dependencies
 
 ### v1.4.0 - 2026-11-17
 
@@ -38,14 +44,11 @@
 
 ### v1.2.0
 
-- :arrow_up: Update Core Dependencies
-
-### v1.2.0
-
 - :tada: Add `DataType` option to post either `CAD` active calls or `AVL` device locations from `GET /device-locations`
 - :tada: Expose `device` as a named Output schema
 - :rocket: Submit features through the layer CoT API so that layer styling is applied
 - :rocket: Move feature mapping & Output schemas into `lib/features.ts` and value coercion into `lib/parse.ts`
+- :arrow_up: Update Core Dependencies
 
 ### v1.1.0
 

@@ -126,11 +126,11 @@ When the ETL is deployed the `ETL_API` and `ETL_LAYER` variables will be provide
 }
 ```
 
-To run the task, ensure the local [CloudTAK](https://github.com/dfpc-coe/CloudTAK/) server is running and then run with typescript runtime
+To run the task, ensure the local [CloudTAK](https://github.com/dfpc-coe/CloudTAK/) server is running and then run with `tsx`
 or build to JS and run natively with node
 
 ```
-ts-node task.ts
+npx tsx task.ts
 ```
 
 ```
@@ -139,10 +139,18 @@ cp .env dist/
 node dist/task.js
 ```
 
-`task.ts` holds only the control flow. API calls to First Due - authentication, pagination & record validation - live in
-the `lib/firstdue.ts` client, `lib/cad.ts` maps dispatches to Events & devices to CoT features and defines the Output
-schemas, `lib/events.ts` keeps CloudTAK Events & Assignments in step with the active calls and `lib/geocode.ts` wraps the
-CloudTAK Search API.
+`task.ts` holds only the control flow. The rest lives in `lib/`:
+
+| File | Purpose |
+| ---- | ------- |
+| `firstdue.ts` | First Due API client - authentication, pagination & record validation |
+| `cad.ts` | Maps a dispatch to a CloudTAK Event and defines the `dispatch` Output schema |
+| `avl.ts` | Maps a device to a CoT feature and defines the `device` Output schema |
+| `geo.ts` | Coordinate validation and the `BoundingBox` & `FallbackCoordinates` input parsers |
+| `values.ts` & `markdown.ts` | Text & timestamp coercion and remark formatting |
+
+Keeping Events & Assignments in step with the active calls and geocoding through the CloudTAK Search API are handled
+by `EventSync` and `Geocoder` from [`@tak-ps/etl`](https://github.com/dfpc-coe/etl-base).
 
 Run the unit tests with
 

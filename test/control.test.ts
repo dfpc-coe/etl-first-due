@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net';
 import type { Static } from '@sinclair/typebox';
 import type { Feature } from '@tak-ps/node-cot';
 import type { CloudTAKAPI, CoreEventCreate } from '@tak-ps/etl';
-import type { Dispatch, DeviceLocation } from '../lib/firstdue.js';
+import type { DispatchRecord, DeviceRecord } from '../lib/firstdue.js';
 
 process.env.ETL_API = process.env.ETL_API || 'http://localhost:5001';
 process.env.ETL_LAYER = process.env.ETL_LAYER || '1';
@@ -15,8 +15,8 @@ process.env.ETL_TOKEN = process.env.ETL_TOKEN || 'etl.test-token';
 
 const { default: Task } = await import('../task.js');
 
-const fixture = JSON.parse(fs.readFileSync(new URL('./fixtures/active_dispatches.json', import.meta.url), 'utf8')) as Array<Static<typeof Dispatch>>;
-const devices = JSON.parse(fs.readFileSync(new URL('./fixtures/device_locations.json', import.meta.url), 'utf8')) as Array<Static<typeof DeviceLocation>>;
+const fixture = JSON.parse(fs.readFileSync(new URL('./fixtures/active_dispatches.json', import.meta.url), 'utf8')) as Array<DispatchRecord>;
+const devices = JSON.parse(fs.readFileSync(new URL('./fixtures/device_locations.json', import.meta.url), 'utf8')) as Array<DeviceRecord>;
 
 type Mock = {
     base: string;
@@ -171,6 +171,7 @@ async function run(env: Record<string, unknown>, opts: RunOptions = {}) {
     task.fetchLayer = async () => layer;
     // @ts-expect-error partial layer for testing
     task.layer = layer;
+    task.safeUrlAllow = [new URL(String(env.BaseURL)).origin];
 
     task.setEphemeral = async (ephem: Record<string, unknown>) => {
         layer.incoming.ephemeral = ephem;
